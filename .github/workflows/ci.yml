@@ -15,7 +15,7 @@ concurrency:
 jobs:
   test:
     name: Tests and action self-test
-    runs-on: nscloud-ubuntu-24.04-amd64-2x4  # smallest Namespace runner
+    runs-on: nscloud-ubuntu-24.04-amd64-1x2  # smallest Namespace runner
     timeout-minutes: 10
     permissions:
       contents: read
