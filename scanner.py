@@ -22,7 +22,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 SEVERITIES = ("critical", "high", "medium", "low")
 RANK = {s: i for i, s in enumerate(SEVERITIES)}
 WEIGHTS = {"critical": 80, "high": 20, "medium": 6, "low": 1}  # points a finding costs
@@ -1774,7 +1774,7 @@ def sarif(rep):
                 worst[g["rule"]] = g["severity"]
     return {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0", "runs": [{
         "tool": {"driver": {"name": "actions-security-audit", "version": VERSION,
-                            "informationUri": "https://github.com/sbabicz/actions-security-audit",
+                            "informationUri": "https://github.com/sbabicz-labs/actions-security-audit",
                             "rules": [{"id": r, "name": r, "shortDescription": {"text": d["title"]}, "fullDescription": {"text": d["fix"]},
                                        "help": {"text": d["fix"]}, "properties": {"security-severity": sec[worst[r]], "tags": ["security"]}}
                                       for r, d in rep["rules"].items()]}},

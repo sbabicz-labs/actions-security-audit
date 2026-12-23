@@ -254,7 +254,7 @@ jobs:
         with:
           persist-credentials: false
       - id: audit
-        uses: sbabicz/actions-security-audit@dcfcae97d956ae95cc21e1a4119af1d94a1c90ff  # v1.0.0
+        uses: sbabicz-labs/actions-security-audit@dcfcae97d956ae95cc21e1a4119af1d94a1c90ff  # v1.0.0
         with:
           fail-on: high          # critical | high | medium | low
           # min-score: "75"      # also fail below a B
@@ -301,7 +301,7 @@ upload is the only step that needs a write permission:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: sbabicz/actions-security-audit@dcfcae97d956ae95cc21e1a4119af1d94a1c90ff  # v1.0.0
+      - uses: sbabicz-labs/actions-security-audit@dcfcae97d956ae95cc21e1a4119af1d94a1c90ff  # v1.0.0
         with:
           sarif: actions-security-audit.sarif
       - if: always()
@@ -342,7 +342,7 @@ The report counts what was ignored.
 
 ```jsonc
 {
-  "tool": "actions-security-audit", "version": "1.0.0", "target": "demo",
+  "tool": "actions-security-audit", "version": "1.0.1", "target": "demo",
   "summary": {"score": 0, "grade": "F", "files": 2, "findings": 7,
               "by_severity": {"critical": 2, "high": 0, "medium": 2, "low": 3},
               "ignored": 0, "fail_on": "high", "min_score": 0, "failed": true,
@@ -420,9 +420,9 @@ longer record of use.
   workflow; the false ones became test cases. The 1,960 files take under five seconds.
 - **The action's script** was run in a Linux container the way a runner runs it: against this
   repository, against a hostile file, with invalid inputs, and without network.
-- **On a real runner.** Actions is switched off in this repository, so its CI workflow ran in a
-  private copy before the release: the tests on three Python versions, the action scanning this
-  repository (100, A), and the action failing on a workflow that is known to be bad (F).
+- **On a real runner.** The CI workflow of this repository runs on every push to `main`: the
+  tests on three Python versions, the action scanning this repository (100, A), and the action
+  failing on a workflow that is known to be bad (F).
 
 ## Advisories
 
@@ -476,13 +476,13 @@ A version is added to this table in the commit after its release, because a comm
 In GitHub Actions, name the commit. A tag or a branch name can be pointed somewhere else later, a commit hash cannot:
 
 ```yaml
-      - uses: sbabicz/actions-security-audit@dcfcae97d956ae95cc21e1a4119af1d94a1c90ff   # v1.0.0
+      - uses: sbabicz-labs/actions-security-audit@dcfcae97d956ae95cc21e1a4119af1d94a1c90ff   # v1.0.0
 ```
 
 Anywhere else, download the scanner from that commit and check the file before running it:
 
 ```sh
-curl -fsSLo scanner.py https://raw.githubusercontent.com/sbabicz/actions-security-audit/dcfcae97d956ae95cc21e1a4119af1d94a1c90ff/scanner.py
+curl -fsSLo scanner.py https://raw.githubusercontent.com/sbabicz-labs/actions-security-audit/dcfcae97d956ae95cc21e1a4119af1d94a1c90ff/scanner.py
 echo "d984fdcf0d1872a0c65ba71c14b5bae9abcb1468c8a44e5c781020f90867be6f  scanner.py" | shasum -a 256 -c -   # stops here if the file is not the one from v1.0.0
 python3 scanner.py local .
 ```
@@ -490,7 +490,7 @@ python3 scanner.py local .
 Or take the whole repository at that commit:
 
 ```sh
-git clone https://github.com/sbabicz/actions-security-audit
+git clone https://github.com/sbabicz-labs/actions-security-audit
 cd actions-security-audit
 git checkout --detach dcfcae97d956ae95cc21e1a4119af1d94a1c90ff   # v1.0.0
 python3 test_scanner.py                                             # ends with: all checks passed
@@ -499,8 +499,8 @@ python3 test_scanner.py                                             # ends with:
 ### Check a version
 
 ```sh
-git ls-remote https://github.com/sbabicz/actions-security-audit v1.0.0   # prints the commit the tag names: compare it with the table
-gh release verify v1.0.0 -R sbabicz/actions-security-audit   # checks GitHub's signed record of that release
+git ls-remote https://github.com/sbabicz-labs/actions-security-audit v1.0.0   # prints the commit the tag names: compare it with the table
+gh release verify v1.0.0 -R sbabicz-labs/actions-security-audit   # checks GitHub's signed record of that release
 git rev-parse HEAD   # inside a clone: the commit you are on
 ```
 
