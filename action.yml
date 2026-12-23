@@ -1,0 +1,127 @@
+name: Actions Security Audit
+description: Score the security of your GitHub Actions workflows and action files from 0 to 100, with a grade and a fix for every finding.
+author: sbabicz
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  path:
+    description: Directories or files to scan, space-separated, relative to the workspace.
+    default: "."
+  fail-on:
+    description: Fail the step if a finding at or above this severity exists (critical, high, medium, low).
+    default: high
+  min-score:
+    description: Fail the step if the score is below this number (0 to 100). 0 switches the check off.
+    default: "0"
+  online:
+    description: "'true' also looks up every action the workflows use on GitHub: advisories published today, archived or missing repositories, commits that are not in the repository they name."
+    default: "false"
+  token:
+    description: Token for the lookups of online mode. The job token is enough; it needs no permissions.
+    default: ${{ github.token }}
+  report:
+    description: Where to write the JSON report.
+    default: actions-security-audit.json
+  sarif:
+    description: Where to write a SARIF report for GitHub code scanning. Empty writes none.
+    default: ""
+
+outputs:
+  score:
+    description: 0 to 100, the score of the worst file. Empty if there was nothing to scan.
+    value: ${{ steps.scan.outputs.score }}
+  grade:
+    description: A to F. One critical finding is an F.
+    value: ${{ steps.scan.outputs.grade }}
+  findings:
+    description: Number of findings.
+    value: ${{ steps.scan.outputs.findings }}
+  failed:
+    description: "'true' if a finding at or above fail-on exists or the score is below min-score."
+    value: ${{ steps.scan.outputs.failed }}
+  report:
+    description: Path of the JSON report.
+    value: ${{ steps.scan.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - id: scan
+      shell: bash
+      # Inputs reach the script only as environment variables, never as ${{ }} inside `run`: no script injection.
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_MIN_SCORE: ${{ inputs.min-score }}
+        INPUT_ONLINE: ${{ inputs.online }}
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_REPORT: ${{ inputs.report }}
+        INPUT_SARIF: ${{ inputs.sarif }}
+        SCANNER: ${{ github.action_path }}/scanner.py
+      run: |
+        set -uo pipefail
+        case "$INPUT_FAIL_ON" in critical|high|medium|low) ;; *) echo "::error::fail-on must be critical, high, medium or low"; exit 2 ;; esac
+        case "$INPUT_ONLINE" in true|false) ;; *) echo "::error::online must be true or false"; exit 2 ;; esac
+        case "$INPUT_MIN_SCORE" in ''|*[!0-9]*) echo "::error::min-score must be a number from 0 to 100"; exit 2 ;; esac
+        args=(local --format json --output "$INPUT_REPORT" --fail-on "$INPUT_FAIL_ON" --min-score "$INPUT_MIN_SCORE")
+        [ -n "$INPUT_SARIF" ] && args+=(--sarif "$INPUT_SARIF")
+        [ "$INPUT_ONLINE" = true ] && args+=(--online)
+        read -ra paths <<< "$INPUT_PATH"
+
+        # What the scanner prints comes from files it does not trust: stop GitHub from reading any of it
+        # as a workflow command while the scanner runs.
+        stop="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+        echo "::stop-commands::$stop"
+        rc=0  # exit code 1 means "findings": keep it for the end instead of stopping here
+        if [ "$INPUT_ONLINE" = true ]; then
+          GITHUB_TOKEN="$INPUT_TOKEN" python3 "$SCANNER" "${args[@]}" -- "${paths[@]}" || rc=$?
+        else
+          python3 "$SCANNER" "${args[@]}" -- "${paths[@]}" || rc=$?   # offline: the scanner gets no token
+        fi
+        echo "::$stop::"
+        if [ "$rc" -gt 1 ]; then echo "::error::the scanner stopped with exit code $rc"; exit "$rc"; fi
+
+        python3 - "$INPUT_REPORT" <<'PY'
+        import json, os, sys
+
+        path = sys.argv[1]
+        d = json.load(open(path, encoding="utf-8"))
+        s = d["summary"]
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            f.write(f"score={'' if s['score'] is None else s['score']}\ngrade={s['grade'] or ''}\nfindings={s['findings']}\n"
+                    f"failed={str(s['failed']).lower()}\nreport={path}\n")
+
+        def md(x):  # finding text quotes the scanned files: take the meaning out of Markdown and HTML
+            return str(x).replace("\\", "\\\\").replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;").replace("`", "'").replace("\n", " ")
+
+        def cmd(x, prop=False):  # the escaping rules of workflow commands
+            x = str(x).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            return x.replace(":", "%3A").replace(",", "%2C") if prop else x
+
+        level = {"critical": "error", "high": "error", "medium": "warning"}
+        shown = 0
+        for f in sorted(d["files"], key=lambda f: f["score"]):
+            for g in f["findings"]:
+                if g["severity"] in level and shown < 50:  # GitHub shows 50 annotations of a step at most
+                    shown += 1
+                    print(f"::{level[g['severity']]} file={cmd(f['path'], True)},line={max(1, g['line'])},title={cmd(g['rule'], True)}::"
+                          f"{cmd(g['severity'].upper() + ': ' + g['message'])}")
+
+        by = s["by_severity"]
+        out = ["## Actions Security Audit: " + ("nothing to scan" if s["score"] is None else f"{s['score']}/100, grade {s['grade']}"), "",
+               f"{s['files']} file(s), {s['findings']} finding(s): {by['critical']} critical, {by['high']} high, {by['medium']} medium, {by['low']} low. "
+               f"Fails on **{s['fail_on']}** and above" + (f" or a score below **{s['min_score']}**" if s["min_score"] else "")
+               + f": **{'failed' if s['failed'] else 'passed'}**.", ""]
+        if s.get("online_stopped"):
+            out += [f"Lookups stopped early: {md(s['online_stopped'])}.", ""]
+        rows = [(f, g) for f in sorted(d["files"], key=lambda f: f["score"]) for g in f["findings"]]
+        if rows:
+            out += ["| File | Score | Severity | Rule | Line | Finding |", "|---|---|---|---|---|---|"]
+            out += [f"| {md(f['path'])} | {f['score']} {f['grade']} | {g['severity']} | {md(g['rule'])} | {g['line']} | {md(g['message'])} |" for f, g in rows[:200]]
+            out += ["", "### What to do", ""] + [f"- **{md(r)}**: {md(v['title'])}. {md(v['fix'])}" for r, v in d["rules"].items()]
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+            f.write("\n".join(out) + "\n")
+        PY
+        exit "$rc"

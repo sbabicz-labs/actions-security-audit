@@ -1,0 +1,85 @@
+name: CI
+
+# No pull_request trigger: this repository takes no pull requests, so nobody outside it can start a run.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}  # nothing by default; the job asks for exactly what it needs
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests and action self-test
+    runs-on: nscloud-ubuntu-24.04-amd64-2x4  # smallest Namespace runner
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # No code from outside this repository runs here: the repository allows only its own actions,
+      # so the checkout is plain git, and nothing is installed.
+      - name: Check out this commit
+        env:
+          TOKEN: ${{ github.token }}  # read-only, and never written to .git/config
+        run: |
+          git init -q .
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c "http.extraheader=$auth" fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      - name: Tests on the runner's Python
+        run: python3 --version && python3 test_scanner.py
+
+      # Official images, pinned by digest. No network inside: the tests need none.
+      - name: Tests on the oldest and newest Python
+        run: |
+          for image in \
+            python:3.9-bookworm@sha256:ff12c273af1e1814efcd8dfdefe16a70a4d901afe94dce721ffed8a34176f285 \
+            python:3.14-bookworm@sha256:e49d39abd1c4bea92dcd5ef3fc2d7af4428bddae392507ab0e9fcca47dbe50d4
+          do
+            docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/src:ro" -w /src "$image" \
+              sh -c 'python --version && python test_scanner.py > /dev/null'
+          done
+
+      - name: Scan this repository with its own action
+        id: self
+        uses: ./
+        with:
+          fail-on: low
+          min-score: "100"
+          sarif: ${{ runner.temp }}/self.sarif
+
+      # GitHub fills in every expression of a script before the shell starts, quoted or not. The dollar sign
+      # is kept apart from the braces here, so that the expression reaches the file instead of being filled in.
+      - name: Build a workflow that is known to be bad
+        run: |
+          mkdir -p "$RUNNER_TEMP/bad/.github/workflows"
+          d='$'
+          printf '%s\n' 'on: issue_comment' 'jobs:' '  triage:' '    runs-on: ubuntu-latest' '    steps:' \
+            "      - run: echo \"$d{{ github.event.comment.body }}\"" > "$RUNNER_TEMP/bad/.github/workflows/triage.yml"
+          grep -F "$d{{ github.event.comment.body }}" "$RUNNER_TEMP/bad/.github/workflows/triage.yml"
+
+      - name: The action must fail on it
+        id: bad
+        uses: ./
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/bad
+          report: ${{ runner.temp }}/bad.json
+
+      - name: Check both results
+        env:
+          SELF_SCORE: ${{ steps.self.outputs.score }}
+          SELF_FAILED: ${{ steps.self.outputs.failed }}
+          OUTCOME: ${{ steps.bad.outcome }}
+          FAILED: ${{ steps.bad.outputs.failed }}
+          GRADE: ${{ steps.bad.outputs.grade }}
+          FINDINGS: ${{ steps.bad.outputs.findings }}
+        run: |
+          echo "self: score=$SELF_SCORE failed=$SELF_FAILED; bad: outcome=$OUTCOME failed=$FAILED grade=$GRADE findings=$FINDINGS"
+          [ "$SELF_SCORE" = 100 ] && [ "$SELF_FAILED" = false ] && [ -s "$RUNNER_TEMP/self.sarif" ]
+          [ "$OUTCOME" = failure ] && [ "$FAILED" = true ] && [ "$GRADE" = F ] && [ "$FINDINGS" -ge 2 ]
