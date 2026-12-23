@@ -254,7 +254,7 @@ jobs:
         with:
           persist-credentials: false
       - id: audit
-        uses: sbabicz/actions-security-audit@<full-commit-sha>  # a hash from Versions below, never @main
+        uses: sbabicz/actions-security-audit@dcfcae97d956ae95cc21e1a4119af1d94a1c90ff  # v1.0.0
         with:
           fail-on: high          # critical | high | medium | low
           # min-score: "75"      # also fail below a B
@@ -266,6 +266,9 @@ jobs:
           GRADE: ${{ steps.audit.outputs.grade }}
         run: echo "score $SCORE, grade $GRADE"
 ```
+
+The hash is version v1.0.0. Every version is listed with its hash under [Versions](#versions). Name the
+action by hash, never by `@main` or a tag.
 
 | Input | Default | What it does |
 |---|---|---|
@@ -298,7 +301,7 @@ upload is the only step that needs a write permission:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: sbabicz/actions-security-audit@<full-commit-sha>
+      - uses: sbabicz/actions-security-audit@dcfcae97d956ae95cc21e1a4119af1d94a1c90ff  # v1.0.0
         with:
           sarif: actions-security-audit.sarif
       - if: always()
@@ -417,6 +420,9 @@ longer record of use.
   workflow; the false ones became test cases. The 1,960 files take under five seconds.
 - **The action's script** was run in a Linux container the way a runner runs it: against this
   repository, against a hostile file, with invalid inputs, and without network.
+- **On a real runner.** Actions is switched off in this repository, so its CI workflow ran in a
+  private copy before the release: the tests on three Python versions, the action scanning this
+  repository (100, A), and the action failing on a workflow that is known to be bad (F).
 
 ## Advisories
 
@@ -457,9 +463,46 @@ Advisory data: [GitHub Advisory Database](https://github.com/advisories), licens
 
 ## Versions
 
-No version has been released yet. Releases will be listed here with the commit hash of each,
-because the hash is the only name of a version that cannot be pointed somewhere else later.
-Until then, use a commit hash of this repository, never `@main`.
+Every version is a release whose tag names one commit. In this repository a tag cannot be moved or deleted, and the files of a release cannot be replaced, by anyone, the owner included. Only the text of the release notes can still be edited. So the commit hash is the version: ask for that hash and you get exactly these files, or an error.
+
+| Version | Date | Commit |
+| --- | --- | --- |
+| v1.0.0 | 2026-12-23 | `dcfcae97d956ae95cc21e1a4119af1d94a1c90ff` |
+
+A version is added to this table in the commit after its release, because a commit cannot contain its own hash.
+
+### Get exactly one version
+
+In GitHub Actions, name the commit. A tag or a branch name can be pointed somewhere else later, a commit hash cannot:
+
+```yaml
+      - uses: sbabicz/actions-security-audit@dcfcae97d956ae95cc21e1a4119af1d94a1c90ff   # v1.0.0
+```
+
+Anywhere else, download the scanner from that commit and check the file before running it:
+
+```sh
+curl -fsSLo scanner.py https://raw.githubusercontent.com/sbabicz/actions-security-audit/dcfcae97d956ae95cc21e1a4119af1d94a1c90ff/scanner.py
+echo "d984fdcf0d1872a0c65ba71c14b5bae9abcb1468c8a44e5c781020f90867be6f  scanner.py" | shasum -a 256 -c -   # stops here if the file is not the one from v1.0.0
+python3 scanner.py local .
+```
+
+Or take the whole repository at that commit:
+
+```sh
+git clone https://github.com/sbabicz/actions-security-audit
+cd actions-security-audit
+git checkout --detach dcfcae97d956ae95cc21e1a4119af1d94a1c90ff   # v1.0.0
+python3 test_scanner.py                                             # ends with: all checks passed
+```
+
+### Check a version
+
+```sh
+git ls-remote https://github.com/sbabicz/actions-security-audit v1.0.0   # prints the commit the tag names: compare it with the table
+gh release verify v1.0.0 -R sbabicz/actions-security-audit   # checks GitHub's signed record of that release
+git rev-parse HEAD   # inside a clone: the commit you are on
+```
 
 ## Contributing
 
