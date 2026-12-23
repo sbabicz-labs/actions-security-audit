@@ -254,7 +254,7 @@ jobs:
         with:
           persist-credentials: false
       - id: audit
-        uses: sbabicz-labs/actions-security-audit@dcfcae97d956ae95cc21e1a4119af1d94a1c90ff  # v1.0.0
+        uses: sbabicz-labs/actions-security-audit@8137a12d44a7afebcf8109c87e12f374734263db  # v1.0.1
         with:
           fail-on: high          # critical | high | medium | low
           # min-score: "75"      # also fail below a B
@@ -267,7 +267,7 @@ jobs:
         run: echo "score $SCORE, grade $GRADE"
 ```
 
-The hash is version v1.0.0. Every version is listed with its hash under [Versions](#versions). Name the
+The hash is version v1.0.1. Every version is listed with its hash under [Versions](#versions). Name the
 action by hash, never by `@main` or a tag.
 
 | Input | Default | What it does |
@@ -301,7 +301,7 @@ upload is the only step that needs a write permission:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: sbabicz-labs/actions-security-audit@dcfcae97d956ae95cc21e1a4119af1d94a1c90ff  # v1.0.0
+      - uses: sbabicz-labs/actions-security-audit@8137a12d44a7afebcf8109c87e12f374734263db  # v1.0.1
         with:
           sarif: actions-security-audit.sarif
       - if: always()
@@ -467,6 +467,7 @@ Every version is a release whose tag names one commit. In this repository a tag 
 
 | Version | Date | Commit |
 | --- | --- | --- |
+| v1.0.1 | 2026-12-23 | `8137a12d44a7afebcf8109c87e12f374734263db` |
 | v1.0.0 | 2026-12-23 | `dcfcae97d956ae95cc21e1a4119af1d94a1c90ff` |
 
 A version is added to this table in the commit after its release, because a commit cannot contain its own hash.
@@ -476,14 +477,14 @@ A version is added to this table in the commit after its release, because a comm
 In GitHub Actions, name the commit. A tag or a branch name can be pointed somewhere else later, a commit hash cannot:
 
 ```yaml
-      - uses: sbabicz-labs/actions-security-audit@dcfcae97d956ae95cc21e1a4119af1d94a1c90ff   # v1.0.0
+      - uses: sbabicz-labs/actions-security-audit@8137a12d44a7afebcf8109c87e12f374734263db   # v1.0.1
 ```
 
 Anywhere else, download the scanner from that commit and check the file before running it:
 
 ```sh
-curl -fsSLo scanner.py https://raw.githubusercontent.com/sbabicz-labs/actions-security-audit/dcfcae97d956ae95cc21e1a4119af1d94a1c90ff/scanner.py
-echo "d984fdcf0d1872a0c65ba71c14b5bae9abcb1468c8a44e5c781020f90867be6f  scanner.py" | shasum -a 256 -c -   # stops here if the file is not the one from v1.0.0
+curl -fsSLo scanner.py https://raw.githubusercontent.com/sbabicz-labs/actions-security-audit/8137a12d44a7afebcf8109c87e12f374734263db/scanner.py
+echo "ca9fcff62c0c583734539ef0e940f9b488aa5471716ff6d72e1bd1d021b2631c  scanner.py" | shasum -a 256 -c -   # stops here if the file is not the one from v1.0.1
 python3 scanner.py local .
 ```
 
@@ -492,15 +493,15 @@ Or take the whole repository at that commit:
 ```sh
 git clone https://github.com/sbabicz-labs/actions-security-audit
 cd actions-security-audit
-git checkout --detach dcfcae97d956ae95cc21e1a4119af1d94a1c90ff   # v1.0.0
+git checkout --detach 8137a12d44a7afebcf8109c87e12f374734263db   # v1.0.1
 python3 test_scanner.py                                             # ends with: all checks passed
 ```
 
 ### Check a version
 
 ```sh
-git ls-remote https://github.com/sbabicz-labs/actions-security-audit v1.0.0   # prints the commit the tag names: compare it with the table
-gh release verify v1.0.0 -R sbabicz-labs/actions-security-audit   # checks GitHub's signed record of that release
+git ls-remote https://github.com/sbabicz-labs/actions-security-audit v1.0.1   # prints the commit the tag names: compare it with the table
+gh release verify v1.0.1 -R sbabicz-labs/actions-security-audit   # checks GitHub's signed record of that release
 git rev-parse HEAD   # inside a clone: the commit you are on
 ```
 
