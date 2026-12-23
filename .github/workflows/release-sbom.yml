@@ -1,0 +1,124 @@
+name: Release SBOM
+on:
+  workflow_dispatch:
+    inputs:
+      draft_id:
+        description: Numeric ID of a draft targeting this exact commit. Leave empty for a read-only test.
+        required: false
+        type: string
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: nscloud-ubuntu-24.04-amd64-1x2
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      DRAFT_ID: ${{ inputs.draft_id }}
+    steps:
+      - name: Verify the draft target and export the selected commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="check-$GITHUB_SHA"
+          if [[ -n "$DRAFT_ID" ]]; then
+            [[ "$DRAFT_ID" =~ ^[1-9][0-9]*$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" > draft.json
+            tag=$(jq -er --arg sha "$GITHUB_SHA" 'select(.draft and .target_commitish == $sha) | .tag_name' draft.json)
+            [[ "$tag" =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,126}$ ]]
+            jq -e 'all(.assets[]; .name != "source.cdx.json")' draft.json
+          fi
+          echo "VERSION=$tag" >> "$GITHUB_ENV"
+          git init --bare -q source.git
+          git -C source.git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+            fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          test "$(git -C source.git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          mkdir source
+          git -C source.git archive "$GITHUB_SHA" | tar -xf - -C source
+      - name: Generate the source inventory without repository credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I source/.agents/skills/secure-changes/scripts/sbom.py --source source \
+            --name "$GITHUB_REPOSITORY" --version "$VERSION" --commit "$GITHUB_SHA" --output source.cdx.json
+          jq -e --arg sha "$GITHUB_SHA" --arg version "$VERSION" --arg repo "$GITHUB_REPOSITORY" '
+            .bomFormat == "CycloneDX" and .specVersion == "1.6" and .metadata.component.name == $repo and
+            .metadata.component.version == $version and
+            any(.metadata.component.properties[]; .name == "git:commit" and .value == $sha)
+          ' source.cdx.json
+          sha256sum source.cdx.json
+      - name: Attach to the same draft and verify the stored digest
+        if: inputs.draft_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          draft="repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID"
+          verify_target() {
+            gh api "$draft" > current.json
+            jq -e --arg sha "$GITHUB_SHA" --arg tag "$VERSION" \
+              '.draft and .target_commitish == $sha and .tag_name == $tag' current.json
+            gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$VERSION" --jq '.[].ref' > refs
+            if grep -Fxq "refs/tags/$VERSION" refs; then
+              test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$VERSION" --jq .sha)" = "$GITHUB_SHA"
+            fi
+          }
+          verify_target
+          jq -e 'all(.assets[]; .name != "source.cdx.json")' current.json
+          digest="sha256:$(sha256sum source.cdx.json | cut -d' ' -f1)"
+          curl --disable --proto '=https' --fail-with-body --silent --show-error \
+            -H "Authorization: Bearer $GH_TOKEN" -H 'Content-Type: application/json' \
+            --data-binary @source.cdx.json "https://uploads.github.com/$draft/assets?name=source.cdx.json" \
+            | jq -e --arg digest "$digest" '.state == "uploaded" and .digest == $digest'
+          verify_target
+          jq -e --arg digest "$digest" \
+            'any(.assets[]; .name == "source.cdx.json" and .digest == $digest)' current.json
+  verify:
+    if: github.event_name == 'release'
+    runs-on: nscloud-ubuntu-24.04-amd64-1x2
+    timeout-minutes: 5
+    steps:
+      - name: Require an immutable release with a verified SBOM
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ github.event.release.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="repos/$GITHUB_REPOSITORY/releases"
+          gh api "$base/$RELEASE_ID" > release.json
+          jq -e --arg tag "$GITHUB_REF_NAME" '.immutable and (.draft | not) and .tag_name == $tag' release.json
+          jq -er '.assets[] | select(.name | test("(sbom|cyclonedx|[.]cdx).*[.]json$"; "i")) |
+            if .state == "uploaded" and .size > 0 and .size <= 52428800 then
+              [.id, .digest, (.name == "source.cdx.json"), .size] | @tsv
+            else error("Invalid SBOM asset") end' release.json > assets
+          test -s assets
+          while read -r id digest source size; do
+            gh api "$base/assets/$id" -H 'Accept: application/octet-stream' > bom.json
+            test "$(wc -c < bom.json)" -eq "$size"
+            test "sha256:$(sha256sum bom.json | cut -d' ' -f1)" = "$digest"
+            jq -e --arg repo "$GITHUB_REPOSITORY" --arg tag "$GITHUB_REF_NAME" --arg sha "$GITHUB_SHA" --argjson source "$source" '
+              .metadata.component as $c |
+              ("https://github.com/" + $repo) as $url |
+              (.bomFormat == "CycloneDX" and .specVersion == "1.6" and $c.type == "application") and
+              (.components | type == "array") and all(.components[]; (.name | length > 0) and (.type | length > 0)) and
+              all($c.properties[]? | select(.name | endswith(":commit")); .value == $sha) and
+              all($c.externalReferences[]? | select(.type == "vcs"); .url == $url or .url == ($url + "/commit/" + $sha)) and
+              (if $source or $c.name == $repo then
+                $c.name == $repo and $c.version == $tag and
+                any($c.properties[]; .name == "git:commit" and .value == $sha)
+              else
+                (.components | length > 0) and
+                (($c.name | ascii_downcase) == ($repo | split("/")[-1] | ascii_downcase) or $c.name == ("github.com/" + $repo)) and
+                ($c.version | ltrimstr("v")) == ($tag | ltrimstr("v")) and
+                ((($c.purl // "") | split("?")[0]) == ("pkg:golang/github.com/" + $repo + "@" + $tag) or
+                 any($c.externalReferences[]?; .type == "vcs"))
+              end)' bom.json
+          done < assets

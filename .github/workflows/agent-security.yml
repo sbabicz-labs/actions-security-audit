@@ -1,0 +1,87 @@
+name: Agent security policy
+on:
+  push: &policy_changes
+    paths:
+      - AGENTS.md
+      - AGENTS.override.md
+      - CLAUDE.md
+      - .claude/CLAUDE.md
+      - .claude/skills/**
+      - .agents/skills/secure-changes/**
+      - .github/workflows/agent-security.yml
+      - .github/workflows/agent-security.yaml
+      - .github/workflows/release-sbom.yml
+      - .github/workflows/release-sbom.yaml
+  pull_request: *policy_changes
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: nscloud-ubuntu-24.04-amd64-1x2
+    timeout-minutes: 5
+    steps:
+      - name: Verify the skill and agent instructions without checking out project code
+        shell: python3 -I {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import base64, hashlib, json, os, subprocess
+
+          SKILL_SHA256 = '7d4b407a0c73d037d1b9d983fc0c78383ee64d5406d8acbb147515e5f26ce7c7'
+          SBOM_SHA256 = '255af398df7bbd36d4780825b2a32674b21cd3fe050b352229e2f94c113fb320'
+          RELEASE_SHA256 = '9c01108d3040cdf94d1930af61a0b720e34e4c1b226d7e3a768d963c4a050d74'
+          GUIDE_SHA256 = '287286f2ce4d48a88a950b546f1a7f04339ca7c2f1ebe944fd5489743610bea1'
+
+          def get(path):
+              url = 'repos/' + os.environ['GITHUB_REPOSITORY'] + '/git/' + path
+              return json.loads(subprocess.check_output(['gh', 'api', url]))
+
+          tree = get('trees/' + os.environ['GITHUB_SHA'] + '?recursive=1')
+          if tree['truncated']:
+              raise SystemExit('Incomplete repository tree')
+          files = {}
+          for entry in tree['tree']:
+              if entry['type'] != 'tree':
+                  if entry['path'] in files:
+                      raise SystemExit('Duplicate file in repository tree')
+                  files[entry['path']] = entry
+
+          def read(path):
+              item = files.get(path, {})
+              if item.get('type') != 'blob' or item['mode'] not in ('100644', '100755') or item['size'] > 262144:
+                  raise SystemExit('Missing or invalid ' + path)
+              return base64.b64decode(get('blobs/' + item['sha'])['content'])
+
+          approved = {
+              '.agents/skills/secure-changes/SKILL.md': SKILL_SHA256,
+              '.agents/skills/secure-changes/scripts/sbom.py': SBOM_SHA256,
+              '.github/workflows/release-sbom.yml': RELEASE_SHA256,
+          }
+          for path, digest in approved.items():
+              if hashlib.sha256(read(path)).hexdigest() != digest:
+                  raise SystemExit('Unapproved content in ' + path)
+          if any(p not in approved and p.casefold().startswith('.agents/skills/secure-changes/') for p in files):
+              raise SystemExit('Unexpected security skill files')
+
+          guard = '.github/workflows/agent-security.yml'
+          if files.get(guard, {}).get('mode') not in ('100644', '100755'):
+              raise SystemExit('Missing or invalid policy workflow')
+          optional = {'AGENTS.override.md', 'CLAUDE.md', '.claude/CLAUDE.md'}
+          managed = {*approved, guard, 'AGENTS.md', *optional}
+          reserved = {p.casefold().replace('.yaml', '.yml') for p in managed}
+          if any(p not in managed and p.casefold().replace('.yaml', '.yml') in reserved for p in files):
+              raise SystemExit('Ambiguous agent policy filename')
+          docs = {'AGENTS.md'} | (files.keys() & optional)
+          if any(p.startswith('.claude/skills/') for p in files):
+              docs.add('CLAUDE.md')
+          start, end = b'<!-- secure-changes:begin -->', b'<!-- secure-changes:end -->'
+          for path in sorted(docs):
+              raw = read(path)
+              raw.decode('utf-8')
+              if raw.count(start) != 1 or raw.count(end) != 1 or raw.find(end) + len(end) > 32768:
+                  raise SystemExit('Missing or ambiguous security instructions in ' + path)
+              block = raw[raw.index(start):raw.index(end) + len(end)].replace(b'\r\n', b'\n') + b'\n'
+              if hashlib.sha256(block).hexdigest() != GUIDE_SHA256:
+                  raise SystemExit('Security instructions differ from the approved version in ' + path)
+          print('Verified the security skill and instructions in ' + ', '.join(sorted(docs)))
